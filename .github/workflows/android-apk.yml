@@ -1,0 +1,54 @@
+name: Build Android Release Candidate APK
+
+on:
+  push:
+    branches:
+      - build/ui-polish-apk
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_PUBLIC_API_URL: 'https://ble-check-in.onrender.com'
+      EXPO_PUBLIC_SENTRY_DSN: 'https://0f9d1591a0fb2b28e9603841aa14c350@o4512657313497088.ingest.us.sentry.io/4512657379950592'
+      ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a,x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci || npm install --no-audit --no-fund
+
+      - name: Expo prebuild (Android)
+        working-directory: mobile
+        run: npx expo prebuild --platform android --non-interactive
+
+      - name: Build standalone Release APK
+        working-directory: mobile/android
+        run: ./gradlew assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1024m"
+
+      - name: Verify APK exists
+        working-directory: mobile
+        run: ls -lh android/app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ble-check-in-v1.0.0-apk
+          path: mobile/android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 7
