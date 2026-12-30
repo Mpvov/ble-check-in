@@ -1,0 +1,70 @@
+name: Build iOS IPA (unsigned)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CI: '1'
+      LANG: en_US.UTF-8
+      EXPO_NO_TELEMETRY: '1'
+      SENTRY_DISABLE_AUTO_UPLOAD: 'true'
+      EXPO_PUBLIC_API_URL: 'https://ble-check-in.onrender.com'
+      EXPO_PUBLIC_SENTRY_DSN: 'https://0f9d1591a0fb2b28e9603841aa14c350@o4512657313497088.ingest.us.sentry.io/4512657379950592'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Install dependencies & patch BLE iOS Swift
+        working-directory: mobile
+        run: |
+          npm ci || npm install --no-audit --no-fund
+          cp patches/react-native-ble-lite/ReactNativeBleLiteModule.swift \
+             node_modules/react-native-ble-lite/ios/ReactNativeBleLiteModule.swift
+
+      - name: Expo prebuild (iOS + CocoaPods)
+        working-directory: mobile
+        run: npx expo prebuild --platform ios --non-interactive
+
+      - name: Build unsigned Release .app & package .ipa
+        working-directory: mobile
+        run: |
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -n 1)
+          if [ -z "$WORKSPACE" ]; then
+            echo "Error: No .xcworkspace found in mobile/ios"
+            exit 1
+          fi
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          echo "Building workspace=$WORKSPACE scheme=$SCHEME"
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+          rm -rf Payload ble-check-in-unsigned.ipa
+          mkdir -p Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/*.app Payload/
+          zip -r ble-check-in-unsigned.ipa Payload
+          ls -lh ble-check-in-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: diem-danh-gan-unsigned-ipa
+          path: mobile/ble-check-in-unsigned.ipa
+          retention-days: 7
